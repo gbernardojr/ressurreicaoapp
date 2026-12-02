@@ -1,8 +1,9 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../theme/app_colors.dart';
-import '../../utils/auth_utils.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/aviso_boleto.dart';
 import '../../widgets/message_banner.dart';
@@ -32,7 +33,7 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
   String? _erro;
   _FiltroAdmin _filtro = _FiltroAdmin.todas;
 
-  bool _criandoConta = false;
+  bool _definindoSenha = false;
   String? _contaErro;
   String? _contaLogin;
   String? _contaSenha;
@@ -67,10 +68,8 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
           .order('nome', ascending: true);
 
       final locaisMap = <String, List<Map<String, dynamic>>>{};
-      final falecidoIds = falecidos
-          .map((f) => f['id'])
-          .whereType<String>()
-          .toList();
+      final falecidoIds =
+          falecidos.map((f) => f['id']).whereType<String>().toList();
 
       if (falecidoIds.isNotEmpty) {
         final locais = await sb
@@ -90,8 +89,10 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
 
       if (!mounted) return;
       setState(() {
-        _mensalidades = mensalidades.map((m) => Map<String, dynamic>.from(m)).toList();
-        _falecidos = falecidos.map((f) => Map<String, dynamic>.from(f)).toList();
+        _mensalidades =
+            mensalidades.map((m) => Map<String, dynamic>.from(m)).toList();
+        _falecidos =
+            falecidos.map((f) => Map<String, dynamic>.from(f)).toList();
         _locaisPorFalecido = locaisMap;
       });
     } catch (_) {
@@ -118,7 +119,29 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
     }
   }
 
-  Future<void> _criarConta() async {
+  Future<void> _definirSenhaTemporaria() async {
+    final confirmou = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Definir senha temporária'),
+        content: const Text(
+          'Uma senha temporária será criada para este cliente. '
+          'Se ele já tiver uma senha, ela será substituída. Deseja continuar?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Continuar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmou != true || !mounted) return;
+
     final email = (widget.cliente['email'] ?? '').toString().trim();
     final documento = onlyDigits((widget.cliente['cpf_cnpj'] ?? '').toString());
     final login = documento.isNotEmpty ? formatCpfCnpj(documento) : email;
@@ -127,44 +150,50 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
         : (documento.isNotEmpty ? '$documento@sememail.com.br' : '');
 
     if (emailConta.isEmpty) {
-      setState(() => _contaErro = 'Cliente sem e-mail e sem CPF/CNPJ cadastrado.');
+      setState(
+          () => _contaErro = 'Cliente sem e-mail e sem CPF/CNPJ cadastrado.');
       return;
     }
 
-    final senha = 'Ress@${DateTime.now().year}';
+    const caracteres =
+        'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+    final random = Random.secure();
+    final senha = 'Tmp!${List.generate(
+      12,
+      (_) => caracteres[random.nextInt(caracteres.length)],
+    ).join()}';
 
     setState(() {
-      _criandoConta = true;
+      _definindoSenha = true;
       _contaErro = null;
       _contaLogin = null;
       _contaSenha = null;
     });
-
     try {
       final sb = Supabase.instance.client;
-      await signUpPreservingSession(sb, email: emailConta, password: senha);
+      await sb.rpc(
+        'admin_definir_credencial',
+        params: {'p_email': emailConta, 'p_senha': senha},
+      );
 
       if (!mounted) return;
       setState(() {
         _contaLogin = login;
         _contaSenha = senha;
       });
-    } on AuthException catch (e) {
-      final mensagem = e.message.toLowerCase();
-      if (mensagem.contains('already') ||
-          mensagem.contains('registered') ||
-          mensagem.contains('exists')) {
-        setState(() {
-          _contaErro = 'Conta já existe para este e-mail. '
-              'O cliente pode usar "Esqueci minha senha" para redefinir.';
-        });
-      } else {
-        setState(() => _contaErro = 'Erro: ${e.message}');
-      }
-    } catch (_) {
-      setState(() => _contaErro = 'Erro ao conectar. Tente novamente.');
+    } catch (e) {
+      if (!mounted) return;
+      final mensagem = e.toString();
+      final funcaoAusente =
+          mensagem.contains('Could not find') || mensagem.contains('PGRST202');
+      setState(() {
+        _contaErro = funcaoAusente
+            ? 'A função de credenciais não está instalada no Supabase. '
+                'Execute sql/definir_senha_admin.sql no SQL Editor.'
+            : 'Erro ao definir a senha temporária: $e';
+      });
     } finally {
-      if (mounted) setState(() => _criandoConta = false);
+      if (mounted) setState(() => _definindoSenha = false);
     }
   }
 
@@ -220,7 +249,8 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
                           children: [
                             CircleAvatar(
                               radius: 24,
-                              backgroundColor: Colors.white.withValues(alpha: 0.2),
+                              backgroundColor:
+                                  Colors.white.withValues(alpha: 0.2),
                               foregroundColor: Colors.white,
                               child: Text(
                                 nome.isEmpty ? '?' : nome[0].toUpperCase(),
@@ -291,8 +321,10 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
                                 SizedBox(
                                   height: 44,
                                   child: ElevatedButton.icon(
-                                    onPressed: _criandoConta ? null : _criarConta,
-                                    icon: _criandoConta
+                                    onPressed: _definindoSenha
+                                        ? null
+                                        : _definirSenhaTemporaria,
+                                    icon: _definindoSenha
                                         ? const SizedBox(
                                             width: 18,
                                             height: 18,
@@ -303,9 +335,9 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
                                           )
                                         : const Icon(Icons.key),
                                     label: Text(
-                                      _criandoConta
-                                          ? 'Criando conta...'
-                                          : 'Criar conta de acesso',
+                                      _definindoSenha
+                                          ? 'Definindo senha...'
+                                          : 'Criar ou redefinir senha temporária',
                                     ),
                                     style: ElevatedButton.styleFrom(
                                       backgroundColor: skyBlueDark,
@@ -329,10 +361,11 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
                                       borderRadius: BorderRadius.circular(8),
                                     ),
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         const Text(
-                                          'Conta criada com sucesso!',
+                                          'Senha temporária definida com sucesso!',
                                           style: TextStyle(
                                             color: successGreen,
                                             fontWeight: FontWeight.bold,
@@ -345,8 +378,8 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
                                         ),
                                         const SizedBox(height: 6),
                                         Text(
-                                          'Informe estes dados ao cliente. Ele entra com o CPF/CNPJ '
-                                          'e pode trocar a senha em "Esqueci minha senha".',
+                                          'Informe estes dados ao cliente por um canal seguro. '
+                                          'Após entrar, ele poderá alterar a senha em Dados pessoais.',
                                           style: TextStyle(
                                             fontSize: 12,
                                             color: Colors.grey.shade700,
@@ -395,7 +428,8 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
                       const SizedBox(height: 16),
                       const Text(
                         'Mensalidades / Boletos',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(height: 8),
                       const AvisoBoletoCompensacao(),
@@ -407,25 +441,29 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
                             _AdminFiltroChip(
                               label: 'Todas',
                               selecionado: _filtro == _FiltroAdmin.todas,
-                              onTap: () => setState(() => _filtro = _FiltroAdmin.todas),
+                              onTap: () =>
+                                  setState(() => _filtro = _FiltroAdmin.todas),
                             ),
                             const SizedBox(width: 8),
                             _AdminFiltroChip(
                               label: 'Em Aberto',
                               selecionado: _filtro == _FiltroAdmin.emAberto,
-                              onTap: () => setState(() => _filtro = _FiltroAdmin.emAberto),
+                              onTap: () => setState(
+                                  () => _filtro = _FiltroAdmin.emAberto),
                             ),
                             const SizedBox(width: 8),
                             _AdminFiltroChip(
                               label: 'Vencido',
                               selecionado: _filtro == _FiltroAdmin.vencido,
-                              onTap: () => setState(() => _filtro = _FiltroAdmin.vencido),
+                              onTap: () => setState(
+                                  () => _filtro = _FiltroAdmin.vencido),
                             ),
                             const SizedBox(width: 8),
                             _AdminFiltroChip(
                               label: 'Pago',
                               selecionado: _filtro == _FiltroAdmin.pago,
-                              onTap: () => setState(() => _filtro = _FiltroAdmin.pago),
+                              onTap: () =>
+                                  setState(() => _filtro = _FiltroAdmin.pago),
                             ),
                           ],
                         ),
@@ -480,12 +518,14 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
               Expanded(
                 child: Text(
                   (f['nome'] ?? '-').toString(),
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                  style: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.bold),
                 ),
               ),
               if ((f['jazigo'] ?? '').toString().isNotEmpty)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   decoration: BoxDecoration(
                     color: const Color(0xFFE3F2FD),
                     borderRadius: BorderRadius.circular(12),
@@ -535,7 +575,8 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
               return Container(
                 width: double.infinity,
                 margin: const EdgeInsets.only(bottom: 6),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
                   color: Colors.white,
                   border: Border.all(color: const Color(0xFFE0E0E0)),
@@ -558,19 +599,22 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
                         Expanded(
                           child: Text(
                             'Quadra: ${l['quadra'] ?? '-'}',
-                            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                            style: TextStyle(
+                                fontSize: 12, color: Colors.grey.shade700),
                           ),
                         ),
                         Expanded(
                           child: Text(
                             'Carneira: ${l['carneira'] ?? '-'}',
-                            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                            style: TextStyle(
+                                fontSize: 12, color: Colors.grey.shade700),
                           ),
                         ),
                         if (l['data_inicio'] != null)
                           Text(
                             'Início: ${formatDateBr(l['data_inicio'])}',
-                            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                            style: TextStyle(
+                                fontSize: 12, color: Colors.grey.shade700),
                           ),
                       ],
                     ),
@@ -616,10 +660,12 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
                 children: [
                   Text(
                     'Mensalidade ${numeroMensalidade(m)}',
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                    style: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w600),
                   ),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
                       color: fundo,
                       borderRadius: BorderRadius.circular(12),
@@ -701,7 +747,8 @@ class _AdminFiltroChip extends StatelessWidget {
       color: selecionado ? skyBlueDark : Colors.white,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: BorderSide(color: selecionado ? skyBlueDark : const Color(0xFFE0E0E0)),
+        side: BorderSide(
+            color: selecionado ? skyBlueDark : const Color(0xFFE0E0E0)),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
