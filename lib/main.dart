@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:upgrader/upgrader.dart';
 
 import 'config/app_config.dart';
 import 'screens/admin/admin_dashboard_screen.dart';
@@ -20,7 +21,12 @@ void main() async {
 }
 
 class RessurreicaoApp extends StatelessWidget {
-  const RessurreicaoApp({super.key});
+  const RessurreicaoApp({
+    super.key,
+    this.checkForUpdates = true,
+  });
+
+  final bool checkForUpdates;
 
   @override
   Widget build(BuildContext context) {
@@ -35,7 +41,17 @@ class RessurreicaoApp extends StatelessWidget {
         scaffoldBackgroundColor: const Color(0xFFF5F7FA),
         useMaterial3: true,
       ),
-      home: const AuthGate(),
+      home: checkForUpdates
+          ? UpgradeAlert(
+              upgrader: Upgrader(
+                countryCode: 'BR',
+                languageCode: 'pt',
+              ),
+              showIgnore: false,
+              showReleaseNotes: false,
+              child: const AuthGate(),
+            )
+          : const AuthGate(),
     );
   }
 }

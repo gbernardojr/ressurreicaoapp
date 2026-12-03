@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../theme/app_colors.dart';
-import '../../utils/auth_utils.dart';
 import '../../utils/formatters.dart';
 import '../../widgets/message_banner.dart';
 import '../../widgets/password_field.dart';
@@ -111,16 +110,21 @@ class _AdminGerenciarScreenState extends State<AdminGerenciarScreen> {
       }
 
       try {
-        await signUpPreservingSession(sb, email: email, password: senha);
-      } on AuthException catch (e) {
-        final mensagem = e.message.toLowerCase();
-        final jaExiste = mensagem.contains('already') ||
-            mensagem.contains('registered') ||
-            mensagem.contains('exists');
-        if (!jaExiste) {
-          setState(() => _erroForm = 'Erro ao criar conta Auth: ${e.message}');
-          return;
-        }
+        await sb.rpc(
+          'admin_definir_credencial',
+          params: {'p_email': email, 'p_senha': senha},
+        );
+      } catch (e) {
+        final mensagem = e.toString();
+        final funcaoAusente =
+            mensagem.contains('Could not find') || mensagem.contains('PGRST202');
+        setState(() {
+          _erroForm = funcaoAusente
+              ? 'Função de credencial não encontrada no Supabase. Execute o script '
+                  'sql/definir_senha_admin.sql no SQL Editor do Supabase.'
+              : 'Erro ao definir a senha do administrador: $e';
+        });
+        return;
       }
 
       try {
@@ -280,6 +284,49 @@ class _AdminGerenciarScreenState extends State<AdminGerenciarScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Erro ao excluir administrador: $e')),
+      );
+    }
+  }
+
+  Future<void> _trocarSenha(Map<String, dynamic> admin) async {
+    final nome = (admin['nome'] ?? 'Administrador').toString();
+    final email = (admin['email'] ?? '').toString().trim();
+
+    if (email.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Administrador sem e-mail cadastrado.')),
+      );
+      return;
+    }
+
+    final senha = await showDialog<String>(
+      context: context,
+      builder: (_) => _TrocarSenhaDialog(nome: nome, email: email),
+    );
+    if (senha == null || !mounted) return;
+
+    try {
+      await Supabase.instance.client.rpc(
+        'admin_definir_credencial',
+        params: {'p_email': email, 'p_senha': senha},
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Senha de $nome alterada com sucesso.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final mensagem = e.toString();
+      final funcaoAusente =
+          mensagem.contains('Could not find') || mensagem.contains('PGRST202');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            funcaoAusente
+                ? 'Função de credencial não encontrada. Execute sql/definir_senha_admin.sql no Supabase.'
+                : 'Erro ao alterar senha: $e',
+          ),
+        ),
       );
     }
   }
@@ -532,6 +579,19 @@ class _AdminGerenciarScreenState extends State<AdminGerenciarScreen> {
               SizedBox(
                 height: 32,
                 child: OutlinedButton(
+                  onPressed: () => _trocarSenha(admin),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    foregroundColor: skyBlueDark,
+                    side: const BorderSide(color: skyBlueDark),
+                  ),
+                  child: const Text('Trocar Senha', style: TextStyle(fontSize: 12)),
+                ),
+              ),
+              const SizedBox(height: 6),
+              SizedBox(
+                height: 32,
+                child: OutlinedButton(
                   onPressed: () => _excluir(admin),
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -546,6 +606,92 @@ class _AdminGerenciarScreenState extends State<AdminGerenciarScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _TrocarSenhaDialog extends StatefulWidget {
+  final String nome;
+  final String email;
+
+  const _TrocarSenhaDialog({required this.nome, required this.email});
+
+  @override
+  State<_TrocarSenhaDialog> createState() => _TrocarSenhaDialogState();
+}
+
+class _TrocarSenhaDialogState extends State<_TrocarSenhaDialog> {
+  final _senhaController = TextEditingController();
+  final _confirmaController = TextEditingController();
+  String? _erro;
+
+  @override
+  void dispose() {
+    _senhaController.dispose();
+    _confirmaController.dispose();
+    super.dispose();
+  }
+
+  void _salvar() {
+    final senha = _senhaController.text;
+    if (senha.length < 6) {
+      setState(() => _erro = 'A senha deve ter pelo menos 6 caracteres');
+      return;
+    }
+    if (senha != _confirmaController.text) {
+      setState(() => _erro = 'As senhas não conferem');
+      return;
+    }
+    Navigator.of(context).pop(senha);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Trocar senha'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '${widget.nome} (${widget.email})',
+              style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+            ),
+            const SizedBox(height: 16),
+            PasswordField(
+              controller: _senhaController,
+              label: 'Nova senha',
+              hint: 'Mínimo 6 caracteres',
+            ),
+            const SizedBox(height: 12),
+            PasswordField(
+              controller: _confirmaController,
+              label: 'Confirmar nova senha',
+              hint: 'Repita a nova senha',
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _salvar(),
+            ),
+            if (_erro != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _erro!,
+                style: const TextStyle(color: dangerRed, fontSize: 13),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        ElevatedButton(
+          onPressed: _salvar,
+          child: const Text('SALVAR'),
+        ),
+      ],
     );
   }
 }

@@ -6,13 +6,14 @@ import 'package:face_do_sol/widgets/aviso_boleto.dart';
 
 void main() {
   testWidgets('Login screen smoke test', (WidgetTester tester) async {
-    await tester.pumpWidget(const RessurreicaoApp());
+    await tester.pumpWidget(const RessurreicaoApp(checkForUpdates: false));
 
     expect(find.text('Ressurreição'), findsOneWidget);
     expect(find.text('ENTRAR'), findsOneWidget);
   });
 
-  testWidgets('Aviso de compensação de boleto é exibido', (WidgetTester tester) async {
+  testWidgets('Aviso de compensação de boleto é exibido',
+      (WidgetTester tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(body: AvisoBoletoCompensacao()),

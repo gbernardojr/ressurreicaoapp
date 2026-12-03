@@ -155,13 +155,15 @@ class _AdminClienteScreenState extends State<AdminClienteScreen> {
       return;
     }
 
-    const caracteres =
-        'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+    const consoantes = 'BCDFGHJKLMNPRSTV';
+    const vogais = 'AEIOU';
     final random = Random.secure();
-    final senha = 'Tmp!${List.generate(
-      12,
-      (_) => caracteres[random.nextInt(caracteres.length)],
-    ).join()}';
+    final senha = List.generate(
+          2,
+          (_) => '${consoantes[random.nextInt(consoantes.length)]}'
+              '${vogais[random.nextInt(vogais.length)]}',
+        ).join() +
+        List.generate(4, (_) => random.nextInt(10).toString()).join();
 
     setState(() {
       _definindoSenha = true;

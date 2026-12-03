@@ -1,7 +1,7 @@
 name: face_do_sol
 description: App de consulta de mensalidades do Grupo Ressurreição
 publish_to: 'none'
-version: 1.0.0+2
+version: 1.0.1+4
 
 environment:
   sdk: ^3.0.0
@@ -20,6 +20,7 @@ dependencies:
   path_provider: ^2.1.5
   google_fonts: ^8.0.2
   url_launcher: ^6.3.0
+  upgrader: 13.0.0
 
 dev_dependencies:
   flutter_test:
